@@ -215,8 +215,9 @@ def calibrate(
 
     For each shift in ``Xs``, a hologram is prepared from ``base_mode`` and
     displayed through ``slmcontrol.prepare_and_measure``. The corresponding
-    image centroid is then fitted. Finally, a similarity transform mapping the
-    shifts in ``Xs`` to the measured centroids is calculated.
+    image centroid is then fitted. Finally, a similarity transform mapping
+    absolute coordinates in the shifted mode array to the measured centroids
+    is calculated.
 
     Parameters
     ----------
@@ -237,10 +238,9 @@ def calibrate(
         must equal ``len(Xs)``. Every element ``images[n]`` must contain the
         image acquired for ``Xs[n]`` when acquisition completes.
     Xs : array_like of integer, shape (n_shifts, 2)
-        Pixel shifts in ``(dy, dx)`` order. In direct mode, these shifts are
-        used as the source points when fitting the transform. In Fourier mode,
-        they are added to the center of the ``fftshift``-centered Fourier array
-        so that the fitted source points are absolute array coordinates.
+        Pixel shifts in ``(dy, dx)`` order. In both modes, these shifts are
+        added to the center of the relevant mode array when fitting so that
+        the source points and fitted transform use absolute array coordinates.
     slm : object
         SLM object accepted by ``slmcontrol.prepare_and_measure``.
     settle_time : float, default 0.3
@@ -254,8 +254,8 @@ def calibrate(
     Returns
     -------
     CalibrationResult
-        The fitted similarity transform, source shifts, measured centroids,
-        and raw acquisition images.
+        The fitted similarity transform, absolute source points, measured
+        centroids, and raw acquisition images.
 
     Notes
     -----
@@ -275,14 +275,15 @@ def calibrate(
     if not np.issubdtype(Xs.dtype, np.integer):
         raise ValueError("Xs must contain integer pixel shifts.")
 
+    mode_center = np.array(base_mode.shape) // 2
+
     if mode == "direct":
-        source_points = Xs
+        source_points = Xs + mode_center
 
         def prepare(n):
             return mode2holo(np.roll(base_mode, shift=Xs[n], axis=(0, 1)))
     elif mode == "fourier":
-        fft_center = np.array(base_mode.shape) // 2
-        source_points = Xs + fft_center
+        source_points = Xs + mode_center
 
         def prepare(n):
             ft_mode = np.fft.fft2(base_mode)

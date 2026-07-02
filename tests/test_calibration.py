@@ -1,6 +1,7 @@
 import h5py
 import numpy as np
 import pytest
+from scipy.ndimage import affine_transform
 
 import slm_camera_calibration.calibration as calibration
 from slm_camera_calibration import (
@@ -109,6 +110,7 @@ def test_calibrate_acquires_images_and_returns_transform(monkeypatch):
     shifts = np.array([[-1, -1], [-1, 1], [1, -1], [1, 1]])
     images = np.empty((len(shifts), 9, 9))
     base_mode = np.arange(25).reshape(5, 5)
+    mode_center = np.array(base_mode.shape) // 2
     prepared = []
     slm = object()
 
@@ -148,10 +150,21 @@ def test_calibrate_acquires_images_and_returns_transform(monkeypatch):
             np.roll(base_mode, shift=shift, axis=(0, 1)),
         )
     assert result.transform.matrix == pytest.approx(np.eye(2))
-    assert result.transform.offset == pytest.approx([4, 4])
-    assert np.array_equal(result.source_points, shifts)
+    assert result.transform.offset == pytest.approx([2, 2])
+    assert np.array_equal(result.source_points, shifts + mode_center)
     assert result.measured_points == pytest.approx(shifts + 4)
     assert result.images is images
+
+    camera_image = np.zeros((9, 9))
+    camera_image[2:7, 2:7] = base_mode
+    corrected = affine_transform(
+        camera_image,
+        matrix=result.transform.matrix,
+        offset=result.transform.offset,
+        output_shape=base_mode.shape,
+        order=0,
+    )
+    assert np.array_equal(corrected, base_mode)
 
 
 def test_fourier_calibration_uses_centered_fft_coordinates(monkeypatch):
