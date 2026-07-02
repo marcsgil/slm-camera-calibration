@@ -1,0 +1,26 @@
+[project]
+name = "slm-camera-calibration"
+version = "0.1.0"
+description = "Calibrate similarity transforms between SLM and camera coordinates"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [
+    { name = "Marcos Gil", email = "marcosgildeoliveira@gmail.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "h5py>=3.16.0",
+    "numpy>=2.5.0",
+    "scipy>=1.18.0",
+    "slmcontrol @ git+https://github.com/marcsgil/slmcontrol.git@v0.4.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.0.2",
+]
+
+[build-system]
+requires = ["uv_build>=0.10.8,<0.11.0"]
+build-backend = "uv_build"
