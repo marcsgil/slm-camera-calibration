@@ -301,10 +301,19 @@ def calibrate(
             f"{invalid.tolist()}."
         )
 
-    s, R, t = similarity_procrustes(source_points, Ys)
-    return CalibrationResult(
-        transform=SimilarityTransform(matrix=s * R, offset=t),
-        source_points=source_points,
-        measured_points=Ys,
-        images=images,
-    )
+    try:
+        s, R, t = similarity_procrustes(source_points, Ys)
+        return CalibrationResult(
+            transform=SimilarityTransform(matrix=s * R, offset=t),
+            source_points=source_points,
+            measured_points=Ys,
+            images=images,
+        )
+    except ValueError as e:
+        print(f"Calibration resulted in an error: {e}")
+        return CalibrationResult(
+            transform=SimilarityTransform(matrix=np.full((2, 2), np.nan), offset=np.full(2, np.nan)),
+            source_points=source_points,
+            measured_points=Ys,
+            images=images,
+        )
