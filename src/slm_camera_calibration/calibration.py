@@ -1,9 +1,9 @@
 from dataclasses import dataclass
 from os import PathLike
-
 import h5py
 import numpy as np
 import slmcontrol
+from typing import Tuple
 
 
 @dataclass(frozen=True)
@@ -26,6 +26,7 @@ class CalibrationResult:
     transform: SimilarityTransform
     source_points: np.ndarray
     measured_points: np.ndarray
+    output_shape: np.ndarray
     images: np.ndarray | None = None
 
     def save(self, path: str | PathLike[str], *, include_images: bool = True):
@@ -47,6 +48,7 @@ class CalibrationResult:
             transform["offset"] = self.transform.offset
             file["source_points"] = self.source_points
             file["measured_points"] = self.measured_points
+            file["output_shape"] = self.output_shape
 
             if include_images and self.images is not None:
                 file["images"] = self.images
@@ -75,12 +77,14 @@ class CalibrationResult:
             )
             source_points = file["source_points"][...]
             measured_points = file["measured_points"][...]
+            output_shape = file["output_shape"][...]
             images = file["images"][...] if "images" in file else None
 
         return cls(
             transform=transform,
             source_points=source_points,
             measured_points=measured_points,
+            output_shape=output_shape,
             images=images,
         )
 
@@ -308,6 +312,7 @@ def calibrate(
             transform=SimilarityTransform(matrix=s * R, offset=t),
             source_points=source_points,
             measured_points=Ys,
+            output_shape=np.array([*base_mode.shape]),
             images=images,
         )
     except ValueError as e:
@@ -316,5 +321,6 @@ def calibrate(
             transform=SimilarityTransform(matrix=np.full((2, 2), np.nan), offset=np.full(2, np.nan)),
             source_points=source_points,
             measured_points=Ys,
+            output_shape=np.array([*base_mode.shape]),
             images=images,
         )
