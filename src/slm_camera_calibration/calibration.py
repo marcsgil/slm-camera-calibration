@@ -26,7 +26,7 @@ class CalibrationResult:
     transform: SimilarityTransform
     source_points: np.ndarray
     measured_points: np.ndarray
-    output_shape: np.ndarray
+    output_shape: Tuple[int, int]
     images: np.ndarray | None = None
 
     def save(self, path: str | PathLike[str], *, include_images: bool = True):
@@ -48,7 +48,7 @@ class CalibrationResult:
             transform["offset"] = self.transform.offset
             file["source_points"] = self.source_points
             file["measured_points"] = self.measured_points
-            file["output_shape"] = self.output_shape
+            file["output_shape"] = np.asarray(self.output_shape, dtype=int)
 
             if include_images and self.images is not None:
                 file["images"] = self.images
@@ -77,7 +77,7 @@ class CalibrationResult:
             )
             source_points = file["source_points"][...]
             measured_points = file["measured_points"][...]
-            output_shape = file["output_shape"][...]
+            output_shape = tuple(file["output_shape"][...])
             images = file["images"][...] if "images" in file else None
 
         return cls(
