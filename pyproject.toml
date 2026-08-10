@@ -13,7 +13,7 @@ dependencies = [
     "h5py>=3.16.0",
     "numpy>=2.5.0",
     "scipy>=1.18.0",
-    "slmcontrol @ git+https://github.com/marcsgil/slmcontrol.git@v0.4.0",
+    "slmcontrol>=0.4.0",
 ]
 
 [dependency-groups]
