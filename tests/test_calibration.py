@@ -9,6 +9,7 @@ from slm_camera_calibration import (
     SimilarityTransform,
     calibrate,
     fit_centroid,
+    identity_transform,
     similarity_procrustes,
 )
 
@@ -21,6 +22,12 @@ def test_fit_centroid_returns_y_x_coordinates():
     centroid = fit_centroid(image)
 
     assert centroid == pytest.approx([8 / 3, 5])
+
+
+def test_identity_transform_returns_input_unchanged():
+    mode = np.ones((3, 4), dtype=complex)
+
+    assert identity_transform(mode) is mode
 
 
 def test_similarity_procrustes_recovers_reflected_transform():
@@ -79,6 +86,7 @@ def test_calibration_result_hdf5_round_trip(tmp_path, include_images):
         ),
         source_points=np.array([[0, 0], [1, 0], [0, 1]]),
         measured_points=np.array([[5, 6], [7, 6], [5, 4]], dtype=float),
+        output_shape=(3, 3),
         images=np.arange(27).reshape(3, 3, 3),
     )
     path = tmp_path / "calibration.h5"
@@ -90,6 +98,7 @@ def test_calibration_result_hdf5_round_trip(tmp_path, include_images):
     assert loaded.transform.offset == pytest.approx(result.transform.offset)
     assert np.array_equal(loaded.source_points, result.source_points)
     assert loaded.measured_points == pytest.approx(result.measured_points)
+    assert loaded.output_shape == result.output_shape
     if include_images:
         assert np.array_equal(loaded.images, result.images)
     else:
@@ -167,7 +176,7 @@ def test_calibrate_acquires_images_and_returns_transform(monkeypatch):
     assert np.array_equal(corrected, base_mode)
 
 
-def test_fourier_calibration_uses_centered_fft_coordinates(monkeypatch):
+def test_calibration_accepts_centered_inverse_fft(monkeypatch):
     shifts = np.array([[-1, -1], [-1, 1], [1, -1], [1, 1]])
     base_mode = np.arange(25).reshape(5, 5)
     fft_center = np.array(base_mode.shape) // 2
@@ -194,17 +203,23 @@ def test_fourier_calibration_uses_centered_fft_coordinates(monkeypatch):
 
     result = calibrate(
         base_mode=base_mode,
+        inverse_transform=lambda mode: np.fft.fftshift(
+            np.fft.ifft2(np.fft.ifftshift(mode))
+        ),
         mode2holo=lambda mode: mode,
         measure=measure,
         images=images,
         Xs=shifts,
         slm=object(),
-        mode="fourier",
     )
 
     for shifted_mode, shift in zip(prepared, shifts):
-        expected = np.fft.ifft2(
-            np.roll(np.fft.fft2(base_mode), shift=shift, axis=(0, 1))
+        expected = np.fft.fftshift(
+            np.fft.ifft2(
+                np.fft.ifftshift(
+                    np.roll(base_mode, shift=shift, axis=(0, 1))
+                )
+            )
         )
         assert shifted_mode == pytest.approx(expected)
     assert np.array_equal(result.source_points, fft_points)
@@ -235,6 +250,7 @@ def test_calibrate_validates_shifts_before_acquisition(
     with pytest.raises(ValueError, match=message):
         calibrate(
             base_mode=np.ones((3, 3)),
+            inverse_transform=lambda mode: mode,
             mode2holo=lambda mode: mode,
             measure=lambda n: None,
             images=np.empty((len(shifts), 3, 3)),
@@ -264,9 +280,80 @@ def test_calibrate_reports_invalid_centroid_indices(monkeypatch):
     ):
         calibrate(
             base_mode=np.ones((3, 3)),
+            inverse_transform=lambda mode: mode,
             mode2holo=lambda mode: mode,
             measure=lambda n: None,
             images=images,
+            Xs=shifts,
+            slm=object(),
+        )
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "exception", "message"),
+    [
+        (
+            {"base_mode": np.ones(3)},
+            ValueError,
+            "base_mode must be a two-dimensional array",
+        ),
+        (
+            {"inverse_transform": 1},
+            TypeError,
+            "inverse_transform must be callable",
+        ),
+        (
+            {"images": np.empty((3, 5, 5))},
+            ValueError,
+            "first dimension equal to len\\(Xs\\)",
+        ),
+    ],
+)
+def test_calibrate_validates_plane_inputs_before_acquisition(
+    monkeypatch, kwargs, exception, message
+):
+    def unexpected_acquisition(*args):
+        pytest.fail("acquisition should not start")
+
+    monkeypatch.setattr(
+        calibration.slmcontrol,
+        "prepare_and_measure",
+        unexpected_acquisition,
+    )
+    arguments = {
+        "base_mode": np.ones((3, 3)),
+        "inverse_transform": lambda mode: mode,
+        "mode2holo": lambda mode: mode,
+        "measure": lambda n: None,
+        "images": np.empty((4, 5, 5)),
+        "Xs": np.array([[-1, -1], [-1, 1], [1, -1], [1, 1]]),
+        "slm": object(),
+    }
+    arguments.update(kwargs)
+
+    with pytest.raises(exception, match=message):
+        calibrate(**arguments)
+
+
+def test_calibrate_rejects_non_2d_inverse_transform_output(monkeypatch):
+    shifts = np.array([[-1, -1], [-1, 1], [1, -1], [1, 1]])
+
+    def prepare_and_measure(prepare, measure, slm, settle_time, count):
+        prepare(0)
+
+    monkeypatch.setattr(
+        calibration.slmcontrol,
+        "prepare_and_measure",
+        prepare_and_measure,
+    )
+
+    with pytest.raises(ValueError, match="must return a two-dimensional"):
+        calibrate(
+            base_mode=np.ones((3, 3)),
+            inverse_transform=lambda mode: mode.ravel(),
+            mode2holo=lambda mode: mode,
+            measure=lambda n: None,
+            images=np.empty((len(shifts), 5, 5)),
             Xs=shifts,
             slm=object(),
         )

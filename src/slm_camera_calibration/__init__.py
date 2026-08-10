@@ -3,6 +3,7 @@ from .calibration import (
     SimilarityTransform,
     calibrate,
     fit_centroid,
+    identity_transform,
     similarity_procrustes,
 )
 
@@ -11,5 +12,6 @@ __all__ = [
     "SimilarityTransform",
     "calibrate",
     "fit_centroid",
+    "identity_transform",
     "similarity_procrustes",
 ]

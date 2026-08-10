@@ -205,6 +205,11 @@ def similarity_procrustes(X, Y):
     return s, R, t
 
 
+def identity_transform(mode):
+    """Return an optical field unchanged."""
+    return mode
+
+
 def calibrate(
     base_mode,
     mode2holo,
@@ -213,24 +218,31 @@ def calibrate(
     Xs,
     slm,
     settle_time=0.3,
-    mode="direct",
+    inverse_transform=identity_transform,
 ):
-    """Acquire images for known mode shifts and fit a similarity transform.
+    """Calibrate coordinates on a transformed plane against camera pixels.
 
-    For each shift in ``Xs``, a hologram is prepared from ``base_mode`` and
-    displayed through ``slmcontrol.prepare_and_measure``. The corresponding
-    image centroid is then fitted. Finally, a similarity transform mapping
-    absolute coordinates in the shifted mode array to the measured centroids
-    is calculated.
+    For each shift in ``Xs``, ``base_mode`` is shifted on its computational
+    plane and mapped back to the SLM plane with ``inverse_transform``. A
+    hologram is then prepared and displayed through
+    ``slmcontrol.prepare_and_measure``. Finally, a similarity transform maps
+    absolute coordinates on the computational plane to the measured camera
+    centroids.
 
     Parameters
     ----------
     base_mode : array_like, shape (height, width)
-        Two-dimensional optical mode from which shifted calibration modes are
-        generated.
+        Two-dimensional optical field on the computational plane whose
+        coordinates are being calibrated.
+    inverse_transform : callable, default identity_transform
+        Field operator called as ``inverse_transform(mode)`` to map a shifted
+        computational-plane field back to the SLM plane. The caller is
+        responsible for preserving this function; it is not stored in the
+        calibration result. The default leaves the field unchanged when the
+        computational plane is the SLM plane.
     mode2holo : callable
-        Function called as ``mode2holo(mode)`` to convert a shifted optical
-        mode into the array displayed by the SLM.
+        Function called as ``mode2holo(mode)`` to convert an SLM-plane optical
+        field into the array displayed by the SLM.
     measure : callable
         Acquisition callback called as ``measure(n)`` by
         ``slmcontrol.prepare_and_measure`` after hologram ``n`` is displayed
@@ -242,24 +254,21 @@ def calibrate(
         must equal ``len(Xs)``. Every element ``images[n]`` must contain the
         image acquired for ``Xs[n]`` when acquisition completes.
     Xs : array_like of integer, shape (n_shifts, 2)
-        Pixel shifts in ``(dy, dx)`` order. In both modes, these shifts are
-        added to the center of the relevant mode array when fitting so that
-        the source points and fitted transform use absolute array coordinates.
+        Pixel shifts on the computational plane in ``(dy, dx)`` order. These
+        shifts are added to the center of ``base_mode`` when fitting so that
+        source points use absolute array coordinates. Shifting uses
+        ``numpy.roll`` and is therefore periodic.
     slm : object
         SLM object accepted by ``slmcontrol.prepare_and_measure``.
     settle_time : float, default 0.3
         Delay, in seconds, between displaying a hologram and calling
         ``measure``.
-    mode : {"direct", "fourier"}, default "direct"
-        Domain in which to shift ``base_mode``. ``"direct"`` rolls the mode
-        itself. ``"fourier"`` rolls its two-dimensional Fourier transform and
-        converts the inverse transform into a hologram.
-
     Returns
     -------
     CalibrationResult
-        The fitted similarity transform, absolute source points, measured
-        centroids, and raw acquisition images.
+        The fitted computational-plane-to-camera similarity transform,
+        absolute source points, measured centroids, and raw acquisition
+        images.
 
     Notes
     -----
@@ -273,28 +282,34 @@ def calibrate(
     shear. This constraint is part of the calibration model rather than an
     approximation to a general affine fit.
     """
+    base_mode = np.asarray(base_mode)
+    if base_mode.ndim != 2:
+        raise ValueError("base_mode must be a two-dimensional array.")
+    if not callable(inverse_transform):
+        raise TypeError("inverse_transform must be callable.")
+
     Xs = np.asarray(Xs)
     if Xs.ndim != 2 or Xs.shape[1] != 2:
         raise ValueError("Xs must have shape (n_shifts, 2) with (dy, dx) shifts.")
     if not np.issubdtype(Xs.dtype, np.integer):
         raise ValueError("Xs must contain integer pixel shifts.")
+    if np.ndim(images) != 3 or images.shape[0] != len(Xs):
+        raise ValueError(
+            "images must have shape (n_shifts, image_height, image_width) "
+            "with its first dimension equal to len(Xs)."
+        )
 
     mode_center = np.array(base_mode.shape) // 2
+    source_points = Xs + mode_center
 
-    if mode == "direct":
-        source_points = Xs + mode_center
-
-        def prepare(n):
-            return mode2holo(np.roll(base_mode, shift=Xs[n], axis=(0, 1)))
-    elif mode == "fourier":
-        source_points = Xs + mode_center
-
-        def prepare(n):
-            ft_mode = np.fft.fft2(base_mode)
-            shifted_ft_mode = np.roll(ft_mode, shift=Xs[n], axis=(0, 1))
-            return mode2holo(np.fft.ifft2(shifted_ft_mode))
-    else:
-        raise ValueError(f"Invalid mode {mode}")
+    def prepare(n):
+        shifted_mode = np.roll(base_mode, shift=Xs[n], axis=(0, 1))
+        slm_mode = np.asarray(inverse_transform(shifted_mode))
+        if slm_mode.ndim != 2:
+            raise ValueError(
+                "inverse_transform must return a two-dimensional SLM-plane field."
+            )
+        return mode2holo(slm_mode)
 
     slmcontrol.prepare_and_measure(prepare, measure, slm, settle_time, len(Xs))
 
@@ -312,7 +327,7 @@ def calibrate(
             transform=SimilarityTransform(matrix=s * R, offset=t),
             source_points=source_points,
             measured_points=Ys,
-            output_shape=np.array([*base_mode.shape]),
+            output_shape=tuple(base_mode.shape),
             images=images,
         )
     except ValueError as e:
@@ -321,6 +336,6 @@ def calibrate(
             transform=SimilarityTransform(matrix=np.full((2, 2), np.nan), offset=np.full(2, np.nan)),
             source_points=source_points,
             measured_points=Ys,
-            output_shape=np.array([*base_mode.shape]),
+            output_shape=tuple(base_mode.shape),
             images=images,
         )
